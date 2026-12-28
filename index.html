@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115" id="meta-theme-color">
+  <meta name="description" content="IvritLens — автономное PWA для изучения разговорного иврита, корней и чтения без огласовок.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="IvritLens">
+  <title>IvritLens — Иврит офлайн</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('ivritlens_theme');
+        var theme = saved === 'light' || saved === 'dark'
+          ? saved
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand">
+          <span class="brand-mark" dir="rtl" lang="he" aria-hidden="true">ע</span>
+          <div class="brand-text">
+            <h1 class="brand-title">IvritLens</h1>
+            <span class="status-pill" id="offline-indicator" title="Статус подключения">Онлайн</span>
+          </div>
+        </div>
+
+        <nav class="tab-nav tab-nav--desktop" role="tablist" aria-label="Основные разделы">
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="cards">Карточки</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="test">Тест</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="add">Добавить</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="dict">Словарь</button>
+        </nav>
+
+        <div class="header-actions">
+          <button type="button" class="btn btn-ghost btn-icon-text" id="settings-toggle" aria-label="Настройки Gemini API" title="Настройки Gemini API">
+            <span>⚙️</span>
+            <span class="settings-label">API</span>
+            <span class="key-indicator" id="api-key-indicator" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="btn btn-ghost btn-icon-text" id="theme-toggle" aria-label="Переключить тему">
+            <span id="theme-toggle-label">Светлая</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="app-main" id="app-main">
+      <!-- ==================== ВКЛАДКА 1: КАРТОЧКИ ==================== -->
+      <section class="tab-panel is-active" id="tab-cards" role="tabpanel" aria-label="Карточки">
+        <div class="toolbar">
+          <label class="field-inline">
+            <span class="sr-only">Категория</span>
+            <select id="cards-category" class="control-select" aria-label="Фильтр категории карточек"></select>
+          </label>
+
+          <button type="button" class="toggle-btn" id="nikud-toggle" aria-pressed="true">
+            <span class="toggle-dot" aria-hidden="true"></span>
+            <span id="nikud-toggle-text">Огласовки: ВКЛ</span>
+          </button>
+        </div>
+
+        <div class="meta-strip" id="cards-stats">
+          <span id="cards-position" class="mono">0 / 0</span>
+          <span id="cards-due-info" class="mono">К повтору: 0</span>
+        </div>
+
+        <div id="cards-empty" class="empty-box" hidden>
+          <p class="empty-title">Нет слов в выбранном фильтре</p>
+          <p class="empty-desc">Выберите «Все категории» или добавьте своё слово.</p>
+          <button type="button" class="btn btn-primary" id="cards-reset-filter">Показать все слова</button>
+        </div>
+
+        <article class="card flashcard" id="flashcard" hidden>
+          <div class="card-top">
+            <span class="badge badge-cat" id="card-category"></span>
+            <span class="badge badge-status" id="card-status">Новое</span>
+          </div>
+
+          <div class="card-media" id="card-media">
+            <img id="card-img" class="card-photo" alt="Иллюстрация к слову" hidden>
+            <div id="card-icon" class="card-emoji" aria-hidden="true"></div>
+          </div>
+
+          <div class="hebrew-stage">
+            <button
+              type="button"
+              class="hebrew-word-btn"
+              id="card-hebrew-btn"
+              dir="rtl"
+              lang="he"
+              title="Нажмите для подсказки огласовок"
+            >
+              <span id="card-hebrew-text"></span>
+            </button>
+            <p class="nikud-hint" id="card-nikud-hint" hidden>Нажмите на слово — огласовки появятся на 1.5 сек</p>
+          </div>
+
+          <div class="audio-row">
+            <button type="button" class="btn btn-secondary" id="speak-normal" title="Озвучить обычно (S)">
+              🔊 1.0x
+            </button>
+            <button type="button" class="btn btn-secondary" id="speak-slow" title="Озвучить медленно (D)">
+              🐢 0.7x
+            </button>
+            <button type="button" class="btn btn-accent" id="xray-toggle" aria-expanded="false" title="Рентген слова (Enter / Пробел)">
+              Рентген слова
+            </button>
+          </div>
+
+          <div class="xray-panel" id="xray-panel" hidden>
+            <div class="xray-translation">
+              <div class="ru-translation" id="card-ru"></div>
+              <div class="ru-translit" id="card-translit"></div>
+            </div>
+
+            <div class="xray-section" id="xray-root-section">
+              <div class="xray-label">Корень слова (שורש)</div>
+              <div class="root-row">
+                <div class="root-tiles" id="card-root-tiles" dir="rtl" lang="he"></div>
+                <div class="root-highlight-word" id="card-root-highlight" dir="rtl" lang="he"></div>
+              </div>
+            </div>
+
+            <div class="xray-section" id="xray-family-section">
+              <div class="xray-label">Семья однокоренных слов</div>
+              <ul class="family-list" id="card-family-list"></ul>
+            </div>
+          </div>
+
+          <div class="sm2-bar" role="group" aria-label="Оценка запоминания">
+            <button type="button" class="btn sm2-btn sm2-again" data-rating="again">
+              <span class="sm2-title">Не помню</span>
+              <span class="sm2-sub mono" id="sm2-sub-again">сейчас · [1]</span>
+            </button>
+            <button type="button" class="btn sm2-btn sm2-hard" data-rating="hard">
+              <span class="sm2-title">Сложно</span>
+              <span class="sm2-sub mono" id="sm2-sub-hard">1 дн · [2]</span>
+            </button>
+            <button type="button" class="btn sm2-btn sm2-good" data-rating="good">
+              <span class="sm2-title">Знаю</span>
+              <span class="sm2-sub mono" id="sm2-sub-good">1 дн · [3]</span>
+            </button>
+          </div>
+        </article>
+
+        <div class="card-nav-row" id="cards-nav-row">
+          <button type="button" class="btn btn-ghost" id="card-prev">← Назад</button>
+          <button type="button" class="btn btn-ghost" id="card-next">Вперёд →</button>
+        </div>
+
+        <p class="kbd-help">
+          Клавиши ПК: <kbd>Enter</kbd>/<kbd>Пробел</kbd> — рентген · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> — оценка · <kbd>←</kbd><kbd>→</kbd> — навигация · <kbd>S</kbd>/<kbd>D</kbd> — озвучка
+        </p>
+      </section>
+
+      <!-- ==================== ВКЛАДКА 2: ТЕСТ БЕЗ ОГЛАСОВОК ==================== -->
+      <section class="tab-panel" id="tab-test" role="tabpanel" aria-label="Тест без огласовок" hidden>
+        <div class="toolbar toolbar--test">
+          <label class="field-inline">
+            <span class="sr-only">Категория теста</span>
+            <select id="test-category" class="control-select" aria-label="Категория теста"></select>
+          </label>
+
+          <button type="button" class="toggle-btn" id="test-hint-toggle" aria-pressed="true">
+            <span class="toggle-dot" aria-hidden="true"></span>
+            <span id="test-hint-text">Подсказка: ВКЛ</span>
+          </button>
+
+          <button type="button" class="toggle-btn" id="test-auto-toggle" aria-pressed="true">
+            <span class="toggle-dot" aria-hidden="true"></span>
+            <span id="test-auto-text">Авто 1.2с: ВКЛ</span>
+          </button>
+        </div>
+
+        <div class="meta-strip">
+          <span class="mono">Серия: <strong id="test-streak">0</strong> (рекорд <span id="test-best-streak">0</span>)</span>
+          <span class="mono">Верно: <strong id="test-score">0 / 0</strong></span>
+        </div>
+
+        <div id="test-empty" class="empty-box" hidden>
+          <p class="empty-title">Недостаточно слов для теста</p>
+          <p class="empty-desc">Для теста с 4 вариантами нужно минимум 4 слова. Выберите «Все категории».</p>
+          <button type="button" class="btn btn-primary" id="test-reset-filter">Все категории</button>
+        </div>
+
+        <article class="card test-card" id="test-card" hidden>
+          <div class="card-top">
+            <span class="badge badge-cat" id="test-word-category"></span>
+            <button type="button" class="btn btn-ghost btn-sm" id="test-speak">🔊 Озвучить</button>
+          </div>
+
+          <div class="card-media card-media--compact" id="test-media">
+            <img id="test-img" class="card-photo card-photo--compact" alt="Подсказка к слову" hidden>
+            <div id="test-icon" class="card-emoji card-emoji--compact" aria-hidden="true"></div>
+          </div>
+
+          <div class="test-word" id="test-hebrew-plain" dir="rtl" lang="he"></div>
+
+          <div class="test-options" id="test-options" role="group" aria-label="Варианты перевода"></div>
+
+          <div class="test-feedback" id="test-feedback" hidden>
+            <div class="test-result-banner" id="test-result-banner"></div>
+            <div class="test-feedback-line">
+              <span class="test-feedback-he" id="test-feedback-nikud" dir="rtl" lang="he"></span>
+              <span class="test-feedback-tr" id="test-feedback-translit"></span>
+              <span class="test-feedback-root" id="test-feedback-root" dir="rtl" lang="he"></span>
+            </div>
+            <button type="button" class="btn btn-primary btn-block" id="test-next-btn">Следующее слово →</button>
+          </div>
+        </article>
+
+        <p class="kbd-help">
+          Клавиши ПК: <kbd>1</kbd>–<kbd>4</kbd> — выбрать ответ · <kbd>Enter</kbd>/<kbd>Пробел</kbd>/<kbd>→</kbd> — следующее слово · <kbd>S</kbd> — озвучка
+        </p>
+      </section>
+
+      <!-- ==================== ВКЛАДКА 3: ДОБАВИТЬ СЛОВО / ФОТО ==================== -->
+      <section class="tab-panel" id="tab-add" role="tabpanel" aria-label="Добавить слово или фото" hidden>
+        <form class="card form-card" id="add-word-form" novalidate>
+          <h2 class="section-title">Новое слово</h2>
+
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="input-he-nikud">Иврит (с огласовками или без) *</label>
+              <input
+                type="text"
+                id="input-he-nikud"
+                name="he_nikud"
+                dir="rtl"
+                lang="he"
+                autocomplete="off"
+                enterkeyhint="next"
+                placeholder="например: מַפְתֵּחַ или מפתח"
+                required
+              >
+              <span class="field-error" id="err-he-nikud"></span>
+            </div>
+
+            <div class="form-field">
+              <label for="input-he-plain">Иврит без огласовок (авто)</label>
+              <input
+                type="text"
+                id="input-he-plain"
+                name="he_plain"
+                dir="rtl"
+                lang="he"
+                autocomplete="off"
+                enterkeyhint="next"
+                placeholder="заполняется автоматически"
+              >
+            </div>
+
+            <div class="form-field">
+              <label for="input-translit">Транскрипция (разговорная)</label>
+              <input
+                type="text"
+                id="input-translit"
+                name="ru_translit"
+                autocomplete="off"
+                enterkeyhint="next"
+                placeholder="например: мафтеах"
+              >
+            </div>
+
+            <div class="form-field">
+              <label for="input-ru">Перевод на русский *</label>
+              <input
+                type="text"
+                id="input-ru"
+                name="ru"
+                autocomplete="off"
+                enterkeyhint="next"
+                placeholder="например: ключ"
+                required
+              >
+              <span class="field-error" id="err-ru"></span>
+            </div>
+
+            <div class="form-field">
+              <label for="input-category">Категория *</label>
+              <select id="input-category" name="category" class="control-select"></select>
+            </div>
+
+            <div class="form-field" id="custom-category-wrap" hidden>
+              <label for="input-custom-category">Название новой категории *</label>
+              <input
+                type="text"
+                id="input-custom-category"
+                name="custom_category"
+                autocomplete="off"
+                enterkeyhint="next"
+                placeholder="например: Инструменты"
+              >
+              <span class="field-error" id="err-custom-category"></span>
+            </div>
+
+            <div class="form-field">
+              <label for="input-root">Корень (3 буквы, опционально)</label>
+              <input
+                type="text"
+                id="input-root"
+                name="root"
+                dir="rtl"
+                lang="he"
+                autocomplete="off"
+                enterkeyhint="next"
+                placeholder="например: פ-ת-ח или פתח"
+              >
+            </div>
+
+            <div class="form-field">
+              <label for="input-icon">Иконка / Emoji (если без фото)</label>
+              <input
+                type="text"
+                id="input-icon"
+                name="icon"
+                autocomplete="off"
+                enterkeyhint="next"
+                maxlength="8"
+                placeholder="📌"
+              >
+            </div>
+
+            <div class="form-field form-field--full">
+              <label for="input-family">Однокоренные слова (опционально, по строке: иврит = перевод)</label>
+              <textarea
+                id="input-family"
+                name="family"
+                rows="2"
+                enterkeyhint="done"
+                placeholder="לפתוח = открывать&#10;פתוח = открытый"
+              ></textarea>
+            </div>
+
+            <div class="form-field form-field--full">
+              <label>Фото / Камера (сжимается до 400px JPEG)</label>
+              <div class="photo-actions">
+                <label class="btn btn-secondary file-label">
+                  📷 Фото / Камера
+                  <input type="file" id="input-photo-camera" accept="image/*" capture="environment" hidden>
+                </label>
+                <label class="btn btn-ghost file-label">
+                  🖼️ Из галереи
+                  <input type="file" id="input-photo-gallery" accept="image/*" hidden>
+                </label>
+                <button type="button" class="btn btn-danger-ghost" id="photo-clear-btn" hidden>Убрать фото</button>
+              </div>
+              <div class="photo-preview-wrap" id="photo-preview-wrap" hidden>
+                <img id="photo-preview" class="photo-preview" alt="Предпросмотр сжатого фото">
+                <div class="photo-preview-info">
+                  <span class="photo-meta mono" id="photo-meta"></span>
+                  <div class="ai-action-row">
+                    <button type="button" class="btn btn-accent btn-sm" id="ai-recognize-btn">
+                      ✨ Распознать и перевести (AI)
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" id="ai-open-settings-btn" hidden>
+                      ⚙️ Указать API Key
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="ai-status" id="ai-status" role="status" aria-live="polite" hidden></div>
+              <span class="field-error" id="err-photo"></span>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-block" id="add-submit-btn">Сохранить слово</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- ==================== ВКЛАДКА 4: СЛОВАРЬ ==================== -->
+      <section class="tab-panel" id="tab-dict" role="tabpanel" aria-label="Словарь" hidden>
+        <div class="dict-controls card">
+          <div class="dict-search-row">
+            <input
+              type="search"
+              id="dict-search"
+              class="control-input"
+              placeholder="Поиск: иврит, транскрипция, перевод, корень…"
+              autocomplete="off"
+              aria-label="Поиск по словарю"
+            >
+          </div>
+          <div class="dict-filters-row">
+            <select id="dict-category" class="control-select" aria-label="Категория словаря"></select>
+            <select id="dict-status" class="control-select" aria-label="Статус изучения">
+              <option value="all">Все статусы</option>
+              <option value="hard">Сложные / Не помню</option>
+              <option value="new">Новые</option>
+              <option value="known">Знаю</option>
+              <option value="custom">Только мои слова</option>
+            </select>
+          </div>
+          <div class="dict-backup-row">
+            <button type="button" class="btn btn-secondary btn-sm" id="export-json-btn">⬇ Экспорт JSON</button>
+            <label class="btn btn-secondary btn-sm file-label">
+              ⬆ Импорт JSON
+              <input type="file" id="import-json-input" accept="application/json,.json" hidden>
+            </label>
+            <button type="button" class="btn btn-ghost btn-sm" id="copy-json-btn" title="Запасной экспорт для iOS/буфера обмена">📋 Копировать</button>
+          </div>
+        </div>
+
+        <div class="meta-strip">
+          <span id="dict-count" class="mono">Слов: 0</span>
+          <span id="storage-usage" class="mono">Память: 0 КБ</span>
+        </div>
+
+        <div id="dict-list" class="dict-list"></div>
+      </section>
+    </main>
+
+    <!-- Нижняя панель вкладок для мобильных (Android Vivo / iPhone Safari) -->
+    <nav class="tab-nav tab-nav--mobile" role="tablist" aria-label="Навигация">
+      <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="cards">
+        <span class="tab-icon" aria-hidden="true">🗂️</span>
+        <span>Карточки</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="test">
+        <span class="tab-icon" aria-hidden="true">⚡</span>
+        <span>Тест</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="add">
+        <span class="tab-icon" aria-hidden="true">➕</span>
+        <span>Добавить</span>
+      </button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="dict">
+        <span class="tab-icon" aria-hidden="true">📖</span>
+        <span>Словарь</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Модальное окно настроек Gemini API Key -->
+  <div class="modal-backdrop" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title" hidden>
+    <div class="modal-card card">
+      <div class="modal-head">
+        <h2 class="section-title modal-title" id="settings-modal-title">⚙️ Настройки Gemini API</h2>
+        <button type="button" class="btn btn-ghost btn-sm" id="settings-close-btn" aria-label="Закрыть настройки">✕</button>
+      </div>
+
+      <form id="settings-form" class="modal-body" novalidate>
+        <div class="form-field">
+          <label for="input-gemini-key">Gemini API Key (модель gemini-2.5-flash)</label>
+          <div class="key-input-row">
+            <input
+              type="password"
+              id="input-gemini-key"
+              name="gemini_api_key"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="AIza..."
+            >
+            <button type="button" class="btn btn-ghost btn-sm" id="toggle-key-visibility" aria-label="Показать или скрыть ключ">Показать</button>
+          </div>
+          <p class="settings-note">
+            Ключ сохраняется только в <code>localStorage</code> этого браузера, не включается в экспорт JSON и отправляется напрямую в Gemini API.
+          </p>
+        </div>
+
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary" id="save-api-key-btn">Сохранить ключ</button>
+          <button type="button" class="btn btn-danger-ghost" id="clear-api-key-btn">Удалить ключ</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
